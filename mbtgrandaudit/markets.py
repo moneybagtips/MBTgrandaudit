@@ -10,8 +10,22 @@ def normalise(m: np.ndarray) -> np.ndarray:
     return m / s if s > 0 else m
 
 
-def markets(m: np.ndarray, ou_lines=(0.5, 1.5, 2.5, 3.5, 4.5)) -> dict:
-    """m[i, j] = P(home scores i, away scores j)."""
+AH_LINES = tuple(x / 2 for x in range(-6, 7))   # -3.0 .. +3.0 in half-goal steps
+
+
+def ah_key(side: str, line: float, push: bool = False) -> str:
+    """'ah_home_-1.5' = home side with a -1.5 handicap; 'ah_away_+1' = away side with +1.
+    The _push key is the chance a whole-goal line lands exactly (stake refunded)."""
+    line = float(line) + 0.0   # -0.0 -> 0.0, so the level line is always "+0"
+    return f"ah_{side}_{line:+g}" + ("_push" if push else "")
+
+
+def markets(m: np.ndarray, ou_lines=(0.5, 1.5, 2.5, 3.5, 4.5), ah_lines=AH_LINES) -> dict:
+    """m[i, j] = P(home scores i, away scores j).
+
+    Asian handicaps: ``ah_<side>_<line>`` is the chance the side wins with that handicap
+    added to its score. Whole-goal lines can also land level (a push, stake refunded):
+    ``ah_<side>_<line>_push`` holds that chance, so win + push + lose = 1."""
     m = normalise(m)
     n = m.shape[0]
     i, j = np.indices(m.shape)
@@ -31,9 +45,26 @@ def markets(m: np.ndarray, ou_lines=(0.5, 1.5, 2.5, 3.5, 4.5)) -> dict:
         over = float(m[total > line].sum())
         out[f"over_{line}"] = over
         out[f"under_{line}"] = 1 - over
+    diff = i - j   # home margin
+    for line in ah_lines:
+        out[ah_key("home", line)] = float(m[diff + line > 0].sum())
+        out[ah_key("away", line)] = float(m[-diff + line > 0].sum())
+        if float(line).is_integer():
+            out[ah_key("home", line, True)] = float(m[diff + line == 0].sum())
+            out[ah_key("away", line, True)] = float(m[-diff + line == 0].sum())
     flat = np.argsort(m, axis=None)[::-1][:5]
     out["top_scores"] = [(int(a), int(b), float(m[a, b])) for a, b in zip(*np.unravel_index(flat, m.shape))]
     return out
+
+
+def ah_push(probs: dict, key: str) -> float:
+    """Push chance for an Asian handicap key (0 for half-goal lines and other markets)."""
+    return probs.get(key + "_push", 0.0) if key.startswith("ah_") else 0.0
+
+
+def edge(probs: dict, key: str, odds: float) -> float:
+    """Expected profit per unit staked: p * odds - 1, plus the refunded stake on a push."""
+    return probs[key] * odds + ah_push(probs, key) - 1
 
 
 def fair_odds(p: float) -> float:

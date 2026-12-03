@@ -11,7 +11,7 @@ import pandas as pd
 from .config import LEAGUES, Settings, market_group
 from .data import espn, footballdata as fd
 from .data.names import match_team
-from .markets import fair_odds, implied_from_odds, markets
+from .markets import edge, fair_odds, implied_from_odds, markets
 from .models import MatchContext, build_models, ensemble, load_weights
 from .features import extract as extract_features
 from .implied import implied_markets, implied_matrix
@@ -88,13 +88,16 @@ def _confidence(p: float, kind: str, spread: float) -> str:
     return "high" if tier >= 2 else "medium" if tier == 1 else "low"
 
 
-_LABELS = {"1x2": "1X2", "btts": "BTTS", "gg2": "GG2+", "ou": "O/U"}
+_LABELS = {"1x2": "1X2", "btts": "BTTS", "gg2": "GG2+", "ou": "O/U", "ah": "Asian handicap"}
 
 
 def _sel_name(key: str) -> str:
-    """'gg2_yes' -> 'Yes', 'over_3.5' -> 'Over 3.5', 'home' -> '1'."""
+    """'gg2_yes' -> 'Yes', 'over_3.5' -> 'Over 3.5', 'home' -> '1', 'ah_away_+1.5' -> 'Away +1.5'."""
     if key in ("home", "draw", "away"):
         return {"home": "1", "draw": "X", "away": "2"}[key]
+    if key.startswith("ah_"):
+        _, side, line = key.split("_", 2)
+        return f"{side.capitalize()} {line}"
     side, _, rest = key.partition("_")
     return rest.capitalize() if side in ("btts", "gg2") else f"{side.capitalize()} {rest}"
 
@@ -280,7 +283,7 @@ class LeaguePredictor:
                     prices[f"{side}_{odds['line']}"] = (float(odds[side]), src)
         for key, o in extra.items():
             prices[key] = (float(o), "manual")
-        edges = {k: ens[k] * o - 1 for k, (o, _) in prices.items() if k in ens}
+        edges = {k: edge(ens, k, o) for k, (o, _) in prices.items() if k in ens}
         out = {"odds": odds, "implied": implied_from_odds(odds) if odds else {},
                "prices": prices, "edge": edges, "source": odds.get("source") if odds else "manual"}
         view = implied_markets(odds, self.s.ou_lines, extra) if odds else None
