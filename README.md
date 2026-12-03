@@ -259,6 +259,19 @@ Everton,Chelsea,gg2,6.50,Bet365
 Brentford,Liverpool,ng2,1.12,Bet365
 ```
 
+### Asian handicaps
+
+Every prediction includes Asian handicap probabilities for lines from -3 to +3 in
+half-goal steps, worked out from the same scoreline matrix as the other markets
+(`ah_home_-1.5`, `ah_away_+2.5`, ... in the JSON and CSV). Whole-goal lines can land
+level, which refunds the stake: `ah_home_-1_push` holds that chance, and edges count
+the refund (`p × odds + push − 1`). Enter handicap prices as `ah1-1.5` (home −1.5) or
+`ah2+2.5` (away +2.5):
+
+```bash
+python -m mbtgrandaudit odds add Liverpool Sunderland ah2+2.5 1.34
+```
+
 ### 4. From bookmaker screenshots (terminal)
 
 ```bash

@@ -385,3 +385,32 @@ def test_shortlist_upcoming_and_record(tmp_path):
     body = shortlist.page_body(up, done)
     assert "Running record" in body and "Late" in body      # upcoming best-price bookmaker
     st.close()
+
+
+def test_asian_handicap_markets():
+    from mbtgrandaudit.markets import edge
+    from mbtgrandaudit.evaluate import outcome
+    m = markets(poisson_matrix(1.6, 1.1))
+    # half-goal lines: the two sides are complements, and +0.5 is "win or draw"
+    assert m["ah_home_-1.5"] + m["ah_away_+1.5"] == pytest.approx(1)
+    assert m["ah_away_+0.5"] == pytest.approx(m["away"] + m["draw"])
+    assert m["ah_home_-0.5"] == pytest.approx(m["home"])
+    # whole-goal lines: win + push + lose = 1, and a 0 line pushes on a draw
+    assert m["ah_home_+0_push"] == pytest.approx(m["draw"])
+    assert m["ah_home_-1"] + m["ah_home_-1_push"] + m["ah_away_+1"] == pytest.approx(1)
+    assert m["ah_away_+2.5"] > m["ah_away_+1.5"] > m["ah_away_+0.5"]
+    # a push refunds the stake, so it counts toward the expected return
+    assert edge(m, "ah_home_-1", 2.0) == pytest.approx(m["ah_home_-1"] * 2 + m["ah_home_-1_push"] - 1)
+    assert edge(m, "over_2.5", 2.0) == pytest.approx(m["over_2.5"] * 2 - 1)
+    # settlement: Liverpool 2-1 Sunderland, Sunderland +2.5 wins, Liverpool -1.5 loses
+    assert outcome("ah_away_+2.5", 2, 1) and not outcome("ah_home_-1.5", 2, 1)
+    assert not outcome("ah_home_-1", 2, 1)        # level on -1: a push, not a win
+
+
+def test_asian_handicap_market_names():
+    from mbtgrandaudit.cli import _market_key
+    assert _market_key("ah1-1.5") == "ah_home_-1.5"
+    assert _market_key("AH2 +2.5") == "ah_away_+2.5"
+    assert _market_key("ah1-0") == "ah_home_+0" in markets(poisson_matrix(1.2, 1.0))
+    with pytest.raises(ValueError):
+        _market_key("ah1-4")
