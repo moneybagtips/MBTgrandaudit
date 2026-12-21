@@ -12,7 +12,7 @@ from .config import LEAGUES, Settings, market_group
 from .data import espn, footballdata as fd
 from .data.names import match_team
 from .markets import fair_odds, implied_from_odds, markets
-from .models import MatchContext, build_models, ensemble, load_weights
+from .models import MatchContext, boost_high_draws, build_models, ensemble, load_weights
 from .features import extract as extract_features
 from .implied import implied_markets, implied_matrix
 from .models.form import recent, team_matches_from_history
@@ -243,13 +243,14 @@ class LeaguePredictor:
             if mat is not None:
                 mats[m.name] = mat
                 per_model[m.name] = markets(mat, self.s.ou_lines)
-        model_only = markets(ensemble(mats, self.weights), self.s.ou_lines)
+        model_only = markets(boost_high_draws(ensemble(mats, self.weights), self.s.high_draw_boost),
+                             self.s.ou_lines)
         implied = implied_matrix(fx.odds, self.s.max_goals,
                                  extra=extra_odds if self.s.entered_odds_in_model else None) if fx.odds else None
         if implied is not None:
             mats["market_view"] = implied[0]
             per_model["market_view"] = markets(implied[0], self.s.ou_lines)
-        ens_matrix = ensemble(mats, self.weights)
+        ens_matrix = boost_high_draws(ensemble(mats, self.weights), self.s.high_draw_boost)
         ens = markets(ens_matrix, self.s.ou_lines)
         used = {k: self.weights.get(k, 0) for k in mats if self.weights.get(k, 0) > 0}
         tot = sum(used.values())

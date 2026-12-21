@@ -19,6 +19,12 @@ Two tiers are built:
 
 A slip's chance of paying is the Poisson-binomial probability of k or fewer losing legs
 under the model's probabilities.
+
+By default (``swap_no_legs``; ``slips build --no-swap`` turns it off) a No-side game can carry
+BTTS Yes, BTTS No, Draw or Over 2.5 instead of GG2+ No, when that option's value (model chance
+x price) beats GG2+ No's by at least ``min_gain`` (5%) and the model gives it at least ``floor``
+(30%). Games with no GG2+ price take their best option, so books without the GG2+ market can
+still fill the No side. Each No leg lists the other priced options beside it on the slip page.
 """
 from __future__ import annotations
 
@@ -79,9 +85,10 @@ class Leg:
     league: str
     kickoff: str
     match: str
-    pick: str          # 'Yes' or 'No' (GG2+)
+    pick: str          # 'Yes' or 'No' (GG2+), or 'BTTS Yes', 'BTTS No', 'Draw', 'Over 2.5'
     prob: float        # model probability the pick wins
     odds: float
+    options: str = ""  # the game's other priced options, shown beside a No-side leg
 
 
 @dataclass
@@ -106,20 +113,35 @@ class Slip:
 
 # ---------------------------------------------------------------- the pool
 
-def pool(store, start: datetime, end: datetime, now: datetime) -> pd.DataFrame:
+# the alternatives to a GG2+ No leg: (market key in the log, pick label on the slip)
+ALTERNATIVES = [("btts_yes", "BTTS Yes"), ("btts_no", "BTTS No"), ("draw", "Draw"), ("over_2.5", "Over 2.5")]
+POOL_COLS = ["event_id", "league", "kickoff", "match", "py", "pn", "oy", "on"]
+
+
+def pool(store, start: datetime, end: datetime, now: datetime, alternatives: bool = False) -> pd.DataFrame:
     """One row per logged fixture kicking off in [start, end] after now that has a live
     prediction and entered GG2+ odds on both sides: event_id, league, kickoff, match,
-    py, pn (model GG2+ Yes / No), oy, on (latest entered prices)."""
+    py, pn (model GG2+ Yes / No), oy, on (latest entered prices).
+
+    alternatives: also add p_<market> / o_<market> for BTTS Yes, BTTS No, Draw and Over 2.5 (NaN when
+    unpriced), and keep games without GG2+ prices if one of those is priced (their oy / on
+    are NaN, so they can only fill the No side once swap_no_legs has run)."""
     ev = store.upcoming(max(start, now), end)
     if ev.empty:
-        return pd.DataFrame(columns=["event_id", "league", "kickoff", "match", "py", "pn", "oy", "on"])
+        return pd.DataFrame(columns=POOL_COLS)
+    keys = ["gg2_yes", "gg2_no"] + ([k for k, _ in ALTERNATIVES] if alternatives else [])
     mo = store.market_odds_for(ev["event_id"])
-    mo = mo[mo["market"].isin(["gg2_yes", "gg2_no"])].sort_values("captured_at")
+    mo = mo[mo["market"].isin(keys)].sort_values("captured_at")
     last = mo.groupby(["event_id", "market"])["odds"].last().unstack() if not mo.empty else pd.DataFrame()
+    last = last.reindex(columns=keys)
     rows = []
     for r in ev.drop_duplicates("event_id").itertuples():
         eid = str(r.event_id)
-        if eid not in last.index or last.loc[eid].isna().any():
+        if eid not in last.index:
+            continue
+        price = last.loc[eid]
+        has_gg2 = price[["gg2_yes", "gg2_no"]].notna().all()
+        if not has_gg2 and not (alternatives and price.drop(["gg2_yes", "gg2_no"]).notna().any()):
             continue
         pred = store.latest_prediction(eid)
         if pred is None:
@@ -127,19 +149,56 @@ def pool(store, start: datetime, end: datetime, now: datetime) -> pd.DataFrame:
         mk = json.loads(pred["markets"])
         if "gg2_yes" not in mk:
             continue
-        rows.append(dict(event_id=eid, league=r.league, kickoff=str(r.kickoff)[:16],
-                         match=f"{pred['home']} v {pred['away']}", py=float(mk["gg2_yes"]),
-                         pn=float(mk.get("gg2_no", 1 - mk["gg2_yes"])),
-                         oy=float(last.loc[eid, "gg2_yes"]), on=float(last.loc[eid, "gg2_no"])))
-    return pd.DataFrame(rows)
+        row = dict(event_id=eid, league=r.league, kickoff=str(r.kickoff)[:16],
+                   match=f"{pred['home']} v {pred['away']}", py=float(mk["gg2_yes"]),
+                   pn=float(mk.get("gg2_no", 1 - mk["gg2_yes"])),
+                   oy=float(price["gg2_yes"]) if has_gg2 else np.nan,
+                   on=float(price["gg2_no"]) if has_gg2 else np.nan)
+        if alternatives:
+            for k, _ in ALTERNATIVES:
+                row[f"p_{k}"] = float(mk[k]) if k in mk else np.nan
+                row[f"o_{k}"] = float(price[k]) if pd.notna(price[k]) else np.nan
+        rows.append(row)
+    return pd.DataFrame(rows, columns=None if rows else POOL_COLS)
+
+
+def _label(pick: str) -> str:
+    return f"GG2+ {pick}" if pick in ("Yes", "No") else pick
+
+
+def swap_no_legs(df: pd.DataFrame, floor: float = 0.30, min_gain: float = 0.05) -> pd.DataFrame:
+    """Choose each game's No-side leg among GG2+ No, BTTS Yes, BTTS No, Draw and Over 2.5.
+
+    GG2+ No stays unless another priced option the model gives at least ``floor`` has a value
+    (model chance x price) at least ``min_gain`` higher; without a GG2+ No price the best-value
+    option is taken. Sets no_pick, no_options (the other priced options, for the slip page)
+    and replaces pn / on with the chosen option's chance and price. Games with no usable
+    option are dropped unless they can still be a Yes leg."""
+    out = df.copy()
+    picks, ps, os_, others = [], [], [], []
+    for d in out.to_dict("records"):   # not itertuples: it renames columns like p_over_2.5
+        gg2 = ("No", d["pn"], d["on"])
+        alts = [(label, d.get(f"p_{k}", np.nan), d.get(f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
+        priced = [o for o in [gg2] + alts if pd.notna(o[1]) and pd.notna(o[2])]
+        ok = [o for o in alts if o in priced and o[1] >= floor]
+        best = max(ok, key=lambda o: o[1] * o[2]) if ok else None
+        if gg2 in priced and (best is None or best[1] * best[2] < gg2[1] * gg2[2] * (1 + min_gain)):
+            best = gg2
+        best = best or ("No", np.nan, np.nan)
+        picks.append(best[0]), ps.append(best[1]), os_.append(best[2])
+        others.append(" · ".join(f"{_label(o[0])} {o[1]:.0%} @ {o[2]:.2f}" for o in priced if o[0] != best[0]))
+    out["no_pick"], out["pn"], out["on"], out["no_options"] = picks, ps, os_, others
+    return out[out["on"].notna() | out["oy"].notna()].reset_index(drop=True)
 
 
 def _legs(df: pd.DataFrame, yes_ids, no_ids) -> list[Leg]:
     by = df.set_index("event_id")
+    no_pick = by["no_pick"] if "no_pick" in by else pd.Series("No", index=by.index)
+    no_opts = by["no_options"] if "no_options" in by else pd.Series("", index=by.index)
     out = [Leg(i, by.at[i, "league"], by.at[i, "kickoff"], by.at[i, "match"], "Yes",
                by.at[i, "py"], by.at[i, "oy"]) for i in yes_ids]
-    out += [Leg(i, by.at[i, "league"], by.at[i, "kickoff"], by.at[i, "match"], "No",
-                by.at[i, "pn"], by.at[i, "on"]) for i in no_ids]
+    out += [Leg(i, by.at[i, "league"], by.at[i, "kickoff"], by.at[i, "match"], no_pick[i],
+                by.at[i, "pn"], by.at[i, "on"], no_opts[i]) for i in no_ids]
     return sorted(out, key=lambda l: (l.league, l.kickoff, l.match))
 
 
@@ -153,7 +212,7 @@ class _Scorer:
         self.stake, self.min_cut, self.objective = stake, min_cut, objective
         d = df.set_index("event_id")
         self.py, self.pn, self.oy, self.on = (d[c].to_dict() for c in ("py", "pn", "oy", "on"))
-        self.no_order = df.sort_values("pn", ascending=False)["event_id"].tolist()
+        self.no_order = df[df["on"].notna()].sort_values("pn", ascending=False)["event_id"].tolist()
         self.cache = {}
 
     def __call__(self, yes_ids):
@@ -181,7 +240,7 @@ def _score(df, yes_ids, n_legs, cuts, stake, min_cut, objective):
 
 def _diverse(df, n_slips, n_legs, n_yes, cuts, stake, min_cut, objective, yes_pool, seed, tries):
     rng = random.Random(seed)
-    cands = df.sort_values("py", ascending=False)["event_id"].tolist()[:yes_pool]
+    cands = df[df["oy"].notna()].sort_values("py", ascending=False)["event_id"].tolist()[:yes_pool]
     if len(cands) < n_yes:
         return []
     score = _Scorer(df, n_legs, cuts, stake, min_cut, objective)
@@ -221,7 +280,7 @@ def middle_shape(df, stake=10.0, min_cut=15000.0, yes_range=(7, 8, 9), cut_range
                  leg_range=range(35, 51)):
     """The (yes legs, total legs, cuts) with the best chance x capped payout, using the top
     Yes and top No picks; None if no shape reaches min_cut."""
-    top_y = df.sort_values("py", ascending=False)["event_id"].tolist()
+    top_y = df[df["oy"].notna()].sort_values("py", ascending=False)["event_id"].tolist()
     best = None
     for y in yes_range:
         for n in leg_range:
@@ -250,7 +309,8 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
            f"Built {now:%d %b %Y %H:%M} UTC from the live prediction log and the latest entered "
            f"SportyBet GG/NG 2+ prices. Stake GHS {stake:g} per slip. Kick-off times are UTC.", "",
            "The cut price is an estimate (it can be a few % off). If SportyBet shows a little less, "
-           "swap the weakest No leg for the next one down.", ""]
+           "swap the weakest No leg for the next one down. A No-side leg lists the game's other "
+           "priced options (model chance @ price) beside it, to use instead if you prefer.", ""]
     for tier, label in (("aggressive", "Aggressive"), ("middle", "Middle tier")):
         ts = [s for s in slips if s.tier == tier]
         if not ts:
@@ -264,10 +324,12 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
             out += [f"### {s.name}: {len(s.legs)} legs ({y} Yes), Flexibet {s.cuts} cut{'s' * (s.cuts != 1)}", "",
                     f"Full odds {s.full_odds:,.0f}; est. {s.cuts}-cut odds {s.est_cut_odds:,.0f} "
                     f"(pays about GHS {pay:,.0f}); chance 1 in {1 / s.chance:,.0f}.", "",
-                    "| # | League | Kick-off | Match | Pick | Model | Odds |", "|---|---|---|---|---|---|---|"]
+                    "| # | League | Kick-off | Match | Pick | Model | Odds | Other options |",
+                    "|---|---|---|---|---|---|---|---|"]
             for i, l in enumerate(s.legs, 1):
-                pick = f"**GG2+ {l.pick}**" if l.pick == "Yes" else f"GG2+ {l.pick}"
-                out.append(f"| {i} | {l.league} | {l.kickoff[5:16]} | {l.match} | {pick} | {l.prob:.1%} | {l.odds:.2f} |")
+                pick = f"**{_label(l.pick)}**" if l.pick == "Yes" else _label(l.pick)
+                out.append(f"| {i} | {l.league} | {l.kickoff[5:16]} | {l.match} | {pick} | {l.prob:.1%} "
+                           f"| {l.odds:.2f} | {l.options} |")
             out.append("")
     return "\n".join(out)
 
@@ -287,11 +349,19 @@ def load(path: Path) -> tuple[list[Slip], float]:
 # ---------------------------------------------------------------- settlement
 
 def leg_result(pick: str, hg, ag) -> str:
-    """'won', 'lost' or 'open' (no score yet)."""
+    """'won', 'lost' or 'open' (no score yet). Picks: GG2+ 'Yes' / 'No', 'BTTS Yes',
+    'BTTS No', 'Draw', 'Over 2.5'."""
     if hg is None or ag is None or (isinstance(hg, float) and math.isnan(hg)):
         return "open"
-    yes = hg >= 2 and ag >= 2
-    return "won" if (pick == "Yes") == yes else "lost"
+    if pick == "Draw":
+        won = hg == ag
+    elif pick == "Over 2.5":
+        won = hg + ag >= 3
+    elif pick in ("BTTS Yes", "BTTS No"):
+        won = (hg >= 1 and ag >= 1) == (pick == "BTTS Yes")
+    else:
+        won = (hg >= 2 and ag >= 2) == (pick == "Yes")
+    return "won" if won else "lost"
 
 
 def settle(slips: list[Slip], results: dict, stake: float) -> tuple[str, bool]:

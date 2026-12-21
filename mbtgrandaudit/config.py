@@ -84,6 +84,11 @@ class Settings:
     # the old behaviour (entered BTTS / GG2+ / O/U prices fitted into the market view too).
     entered_odds_in_model: bool = field(
         default_factory=lambda: os.environ.get("MBT_ENTERED_ODDS_IN_MODEL", "") == "1")
+    # the blended scoreline matrix under-predicts high-scoring draws (2-2, 3-3, ...): 40% of
+    # GG2+ games ending level against 46% actual. Those cells are multiplied by this factor
+    # (then renormalised). Fitted by log-likelihood on 3,504 backtest games (90% CI 1.11-1.36)
+    # and checked on 1,557 live-predicted games. 1.0 switches it off.
+    high_draw_boost: float = 1.23
     default_weights: dict = field(default_factory=lambda: {
         "dixon_coles": 0.22,
         "poisson": 0.10,
