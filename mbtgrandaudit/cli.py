@@ -575,7 +575,7 @@ def cmd_slips(a):
                 df = sl.swap_no_legs(df, a.floor)
                 swapped = int((df.get("no_pick", "No") != "No").sum()) if len(df) else 0
                 print(f"{len(df)} fixtures with a prediction and usable prices; on {swapped} the No-side leg"
-                      f" is BTTS or Draw instead of GG2+ No")
+                      f" is BTTS, Draw or Over 2.5 instead of GG2+ No")
             else:
                 print(f"{len(df)} fixtures with a prediction and GG2+ prices on both sides")
             built = []
@@ -856,9 +856,9 @@ def main(argv=None):
     q.add_argument("--stake", type=float, default=10.0)
     q.add_argument("--min-cut", type=float, default=15000.0, help="middle tier: lowest acceptable cut price")
     q.add_argument("--swap", action="store_true",
-                   help="let a GG2+ No game carry BTTS Yes, BTTS No or Draw instead, whichever is best value")
+                   help="let a GG2+ No game carry BTTS Yes, BTTS No, Draw or Over 2.5 instead, whichever is best value")
     q.add_argument("--floor", type=float, default=0.30,
-                   help="with --swap: lowest model chance for a BTTS / Draw / GG2+ No leg (default 0.30)")
+                   help="with --swap: lowest model chance for a BTTS / Draw / Over 2.5 / GG2+ No leg (default 0.30)")
     q.add_argument("--title")
     q.add_argument("--md", help="write the slips page (Markdown) here")
     q.add_argument("--json", help="save the slips here, for 'slips settle'")

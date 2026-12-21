@@ -21,7 +21,7 @@ A slip's chance of paying is the Poisson-binomial probability of k or fewer losi
 under the model's probabilities.
 
 With ``swap_no_legs`` (``slips build --swap``), a game the model rates GG2+ No can carry a
-BTTS Yes, BTTS No or Draw leg instead of GG2+ No: whichever has the best value (model
+BTTS Yes, BTTS No, Draw or Over 2.5 leg instead of GG2+ No: whichever has the best value (model
 chance x price) among the options at least ``floor`` likely. This also lets games with no
 GG2+ price fill the No side, for books that don't offer the GG2+ market.
 """
@@ -84,7 +84,7 @@ class Leg:
     league: str
     kickoff: str
     match: str
-    pick: str          # 'Yes' or 'No' (GG2+), or 'BTTS Yes', 'BTTS No', 'Draw'
+    pick: str          # 'Yes' or 'No' (GG2+), or 'BTTS Yes', 'BTTS No', 'Draw', 'Over 2.5'
     prob: float        # model probability the pick wins
     odds: float
 
@@ -112,7 +112,7 @@ class Slip:
 # ---------------------------------------------------------------- the pool
 
 # the alternatives to a GG2+ No leg: (market key in the log, pick label on the slip)
-ALTERNATIVES = [("btts_yes", "BTTS Yes"), ("btts_no", "BTTS No"), ("draw", "Draw")]
+ALTERNATIVES = [("btts_yes", "BTTS Yes"), ("btts_no", "BTTS No"), ("draw", "Draw"), ("over_2.5", "Over 2.5")]
 POOL_COLS = ["event_id", "league", "kickoff", "match", "py", "pn", "oy", "on"]
 
 
@@ -121,7 +121,7 @@ def pool(store, start: datetime, end: datetime, now: datetime, alternatives: boo
     prediction and entered GG2+ odds on both sides: event_id, league, kickoff, match,
     py, pn (model GG2+ Yes / No), oy, on (latest entered prices).
 
-    alternatives: also add p_<market> / o_<market> for BTTS Yes, BTTS No and Draw (NaN when
+    alternatives: also add p_<market> / o_<market> for BTTS Yes, BTTS No, Draw and Over 2.5 (NaN when
     unpriced), and keep games without GG2+ prices if one of those is priced (their oy / on
     are NaN, so they can only fill the No side once swap_no_legs has run)."""
     ev = store.upcoming(max(start, now), end)
@@ -162,14 +162,14 @@ def pool(store, start: datetime, end: datetime, now: datetime, alternatives: boo
 
 def swap_no_legs(df: pd.DataFrame, floor: float = 0.30) -> pd.DataFrame:
     """For each game, the No-side leg becomes the best-value option among GG2+ No, BTTS Yes,
-    BTTS No and Draw (model chance x price), counting only priced options the model gives at
+    BTTS No, Draw and Over 2.5 (model chance x price), counting only priced options the model gives at
     least ``floor``. Sets no_pick and replaces pn / on with that option's chance and price.
     Games with no qualifying option are dropped unless they can still be a Yes leg."""
     out = df.copy()
     picks, ps, os_ = [], [], []
-    for r in out.itertuples():
-        opts = [("No", r.pn, r.on)]
-        opts += [(label, getattr(r, f"p_{k}", np.nan), getattr(r, f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
+    for d in out.to_dict("records"):   # not itertuples: it renames columns like p_over_2.5
+        opts = [("No", d["pn"], d["on"])]
+        opts += [(label, d.get(f"p_{k}", np.nan), d.get(f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
         opts = [o for o in opts if pd.notna(o[1]) and pd.notna(o[2]) and o[1] >= floor]
         best = max(opts, key=lambda o: o[1] * o[2]) if opts else ("No", np.nan, np.nan)
         picks.append(best[0]), ps.append(best[1]), os_.append(best[2])
@@ -333,11 +333,13 @@ def load(path: Path) -> tuple[list[Slip], float]:
 
 def leg_result(pick: str, hg, ag) -> str:
     """'won', 'lost' or 'open' (no score yet). Picks: GG2+ 'Yes' / 'No', 'BTTS Yes',
-    'BTTS No', 'Draw'."""
+    'BTTS No', 'Draw', 'Over 2.5'."""
     if hg is None or ag is None or (isinstance(hg, float) and math.isnan(hg)):
         return "open"
     if pick == "Draw":
         won = hg == ag
+    elif pick == "Over 2.5":
+        won = hg + ag >= 3
     elif pick in ("BTTS Yes", "BTTS No"):
         won = (hg >= 1 and ag >= 1) == (pick == "BTTS Yes")
     else:

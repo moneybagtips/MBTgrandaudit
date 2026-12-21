@@ -118,6 +118,7 @@ def _swap_pool():
     df["p_btts_yes"], df["o_btts_yes"] = 0.55, 1.95          # value 1.07
     df["p_btts_no"], df["o_btts_no"] = 0.45, 1.85            # value 0.83
     df["p_draw"], df["o_draw"] = 0.27, 4.50                  # value 1.22, below a 0.30 floor
+    df["p_over_2.5"], df["o_over_2.5"] = 0.52, 1.90          # value 0.99
     return df
 
 
@@ -128,6 +129,13 @@ def test_swap_picks_best_value_above_the_floor():
     assert (out["pn"] == 0.55).all() and (out["on"] == 1.95).all()
     out = sl.swap_no_legs(_swap_pool(), floor=0.25)
     assert set(out["no_pick"]) == {"Draw"}
+
+
+def test_swap_can_pick_over_25():
+    df = _swap_pool()
+    df["o_over_2.5"] = 2.30                                  # value 1.20, beats BTTS Yes
+    out = sl.swap_no_legs(df, floor=0.30)
+    assert set(out["no_pick"]) == {"Over 2.5"}
 
 
 def test_swap_keeps_gg2_no_when_it_is_the_best_value():
@@ -147,13 +155,14 @@ def test_swap_lets_unpriced_gg2_games_fill_the_no_side_only():
     unpriced = set(df.loc[:9, "event_id"])
     for s in slips:
         assert not any(l.pick == "Yes" and l.event_id in unpriced for l in s.legs)
-        assert all(l.pick in ("Yes", "BTTS Yes") for l in s.legs)
+        assert all(l.pick in ("Yes", "BTTS Yes") for l in s.legs)   # BTTS Yes is the best value here
 
 
 @pytest.mark.parametrize("pick,score,res", [
     ("Draw", (1, 1), "won"), ("Draw", (2, 1), "lost"),
     ("BTTS Yes", (1, 1), "won"), ("BTTS Yes", (2, 0), "lost"),
     ("BTTS No", (0, 0), "won"), ("BTTS No", (3, 1), "lost"),
+    ("Over 2.5", (2, 1), "won"), ("Over 2.5", (1, 1), "lost"),
     ("Yes", (2, 2), "won"), ("No", (2, 2), "lost"), ("No", (1, 1), "won"),
 ])
 def test_leg_result_handles_every_pick(pick, score, res):
