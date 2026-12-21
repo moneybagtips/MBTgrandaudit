@@ -20,10 +20,11 @@ Two tiers are built:
 A slip's chance of paying is the Poisson-binomial probability of k or fewer losing legs
 under the model's probabilities.
 
-With ``swap_no_legs`` (``slips build --swap``), a game the model rates GG2+ No can carry a
-BTTS Yes, BTTS No, Draw or Over 2.5 leg instead of GG2+ No: whichever has the best value (model
-chance x price) among the options at least ``floor`` likely. This also lets games with no
-GG2+ price fill the No side, for books that don't offer the GG2+ market.
+By default (``swap_no_legs``; ``slips build --no-swap`` turns it off) a No-side game can carry
+BTTS Yes, BTTS No, Draw or Over 2.5 instead of GG2+ No, when that option's value (model chance
+x price) beats GG2+ No's by at least ``min_gain`` (5%) and the model gives it at least ``floor``
+(30%). Games with no GG2+ price take their best option, so books without the GG2+ market can
+still fill the No side. Each No leg lists the other priced options beside it on the slip page.
 """
 from __future__ import annotations
 
@@ -87,6 +88,7 @@ class Leg:
     pick: str          # 'Yes' or 'No' (GG2+), or 'BTTS Yes', 'BTTS No', 'Draw', 'Over 2.5'
     prob: float        # model probability the pick wins
     odds: float
+    options: str = ""  # the game's other priced options, shown beside a No-side leg
 
 
 @dataclass
@@ -160,30 +162,43 @@ def pool(store, start: datetime, end: datetime, now: datetime, alternatives: boo
     return pd.DataFrame(rows, columns=None if rows else POOL_COLS)
 
 
-def swap_no_legs(df: pd.DataFrame, floor: float = 0.30) -> pd.DataFrame:
-    """For each game, the No-side leg becomes the best-value option among GG2+ No, BTTS Yes,
-    BTTS No, Draw and Over 2.5 (model chance x price), counting only priced options the model gives at
-    least ``floor``. Sets no_pick and replaces pn / on with that option's chance and price.
-    Games with no qualifying option are dropped unless they can still be a Yes leg."""
+def _label(pick: str) -> str:
+    return f"GG2+ {pick}" if pick in ("Yes", "No") else pick
+
+
+def swap_no_legs(df: pd.DataFrame, floor: float = 0.30, min_gain: float = 0.05) -> pd.DataFrame:
+    """Choose each game's No-side leg among GG2+ No, BTTS Yes, BTTS No, Draw and Over 2.5.
+
+    GG2+ No stays unless another priced option the model gives at least ``floor`` has a value
+    (model chance x price) at least ``min_gain`` higher; without a GG2+ No price the best-value
+    option is taken. Sets no_pick, no_options (the other priced options, for the slip page)
+    and replaces pn / on with the chosen option's chance and price. Games with no usable
+    option are dropped unless they can still be a Yes leg."""
     out = df.copy()
-    picks, ps, os_ = [], [], []
+    picks, ps, os_, others = [], [], [], []
     for d in out.to_dict("records"):   # not itertuples: it renames columns like p_over_2.5
-        opts = [("No", d["pn"], d["on"])]
-        opts += [(label, d.get(f"p_{k}", np.nan), d.get(f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
-        opts = [o for o in opts if pd.notna(o[1]) and pd.notna(o[2]) and o[1] >= floor]
-        best = max(opts, key=lambda o: o[1] * o[2]) if opts else ("No", np.nan, np.nan)
+        gg2 = ("No", d["pn"], d["on"])
+        alts = [(label, d.get(f"p_{k}", np.nan), d.get(f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
+        priced = [o for o in [gg2] + alts if pd.notna(o[1]) and pd.notna(o[2])]
+        ok = [o for o in alts if o in priced and o[1] >= floor]
+        best = max(ok, key=lambda o: o[1] * o[2]) if ok else None
+        if gg2 in priced and (best is None or best[1] * best[2] < gg2[1] * gg2[2] * (1 + min_gain)):
+            best = gg2
+        best = best or ("No", np.nan, np.nan)
         picks.append(best[0]), ps.append(best[1]), os_.append(best[2])
-    out["no_pick"], out["pn"], out["on"] = picks, ps, os_
+        others.append(" · ".join(f"{_label(o[0])} {o[1]:.0%} @ {o[2]:.2f}" for o in priced if o[0] != best[0]))
+    out["no_pick"], out["pn"], out["on"], out["no_options"] = picks, ps, os_, others
     return out[out["on"].notna() | out["oy"].notna()].reset_index(drop=True)
 
 
 def _legs(df: pd.DataFrame, yes_ids, no_ids) -> list[Leg]:
     by = df.set_index("event_id")
     no_pick = by["no_pick"] if "no_pick" in by else pd.Series("No", index=by.index)
+    no_opts = by["no_options"] if "no_options" in by else pd.Series("", index=by.index)
     out = [Leg(i, by.at[i, "league"], by.at[i, "kickoff"], by.at[i, "match"], "Yes",
                by.at[i, "py"], by.at[i, "oy"]) for i in yes_ids]
     out += [Leg(i, by.at[i, "league"], by.at[i, "kickoff"], by.at[i, "match"], no_pick[i],
-                by.at[i, "pn"], by.at[i, "on"]) for i in no_ids]
+                by.at[i, "pn"], by.at[i, "on"], no_opts[i]) for i in no_ids]
     return sorted(out, key=lambda l: (l.league, l.kickoff, l.match))
 
 
@@ -294,7 +309,8 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
            f"Built {now:%d %b %Y %H:%M} UTC from the live prediction log and the latest entered "
            f"SportyBet GG/NG 2+ prices. Stake GHS {stake:g} per slip. Kick-off times are UTC.", "",
            "The cut price is an estimate (it can be a few % off). If SportyBet shows a little less, "
-           "swap the weakest No leg for the next one down.", ""]
+           "swap the weakest No leg for the next one down. A No-side leg lists the game's other "
+           "priced options (model chance @ price) beside it, to use instead if you prefer.", ""]
     for tier, label in (("aggressive", "Aggressive"), ("middle", "Middle tier")):
         ts = [s for s in slips if s.tier == tier]
         if not ts:
@@ -308,11 +324,12 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
             out += [f"### {s.name}: {len(s.legs)} legs ({y} Yes), Flexibet {s.cuts} cut{'s' * (s.cuts != 1)}", "",
                     f"Full odds {s.full_odds:,.0f}; est. {s.cuts}-cut odds {s.est_cut_odds:,.0f} "
                     f"(pays about GHS {pay:,.0f}); chance 1 in {1 / s.chance:,.0f}.", "",
-                    "| # | League | Kick-off | Match | Pick | Model | Odds |", "|---|---|---|---|---|---|---|"]
+                    "| # | League | Kick-off | Match | Pick | Model | Odds | Other options |",
+                    "|---|---|---|---|---|---|---|---|"]
             for i, l in enumerate(s.legs, 1):
-                pick = (f"**GG2+ {l.pick}**" if l.pick == "Yes" else
-                        f"GG2+ {l.pick}" if l.pick == "No" else l.pick)
-                out.append(f"| {i} | {l.league} | {l.kickoff[5:16]} | {l.match} | {pick} | {l.prob:.1%} | {l.odds:.2f} |")
+                pick = f"**{_label(l.pick)}**" if l.pick == "Yes" else _label(l.pick)
+                out.append(f"| {i} | {l.league} | {l.kickoff[5:16]} | {l.match} | {pick} | {l.prob:.1%} "
+                           f"| {l.odds:.2f} | {l.options} |")
             out.append("")
     return "\n".join(out)
 

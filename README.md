@@ -157,6 +157,14 @@ market view when the game has odds. Without odds, the market view's weight drops
 and the models carry the prediction alone. One weight per component, not per market,
 keeps every market consistent with the others, because they all come from one matrix.
 
+**High-scoring draw correction.** The blended matrix gave high-scoring draws too little
+weight: 40% of GG2+ games predicted to end level against 46% actual, and 2-2 at about 78%
+of its real rate. After blending, the 2-2, 3-3, 4-4 … cells are multiplied by
+`high_draw_boost` (1.23, in `config.py`) and the matrix renormalised. The factor was fitted
+on 3,504 backtest games and checked on 1,557 live-predicted games, where it moved
+"GG2+ and a draw" from 6.7% to 8.1% (actual 9.1%) and improved scoreline, GG2+, BTTS and
+O/U log loss with 1X2 essentially unchanged. Set it to 1.0 to switch it off.
+
 Weights come from `ensemble_weights.json`, written by `backtest --save-weights`. They
 minimise combined log loss over 1X2, BTTS, GG2+ and O/U 1.5/2.5/3.5, blended 70/30 with
 the defaults to limit overfitting. The backtest builds the market view from odds
@@ -298,18 +306,47 @@ python -m mbtgrandaudit slips build --start 2026-11-21 --days 2 --md slips/wk.md
 python -m mbtgrandaudit slips settle slips/wk.json
 ```
 
-Built from fixtures that have a live prediction and entered GG2+ prices on both sides:
+Built from fixtures that have a live prediction and entered GG2+ prices on both sides (and,
+for the No side, also fixtures with BTTS, Draw or Over 2.5 prices; see below):
 
 * **aggressive**: 50 legs, 11 GG2+ Yes + 39 GG2+ No, Flexibet 2 cuts, the cut price aimed at the
   GHS 1.5m cap on a GHS 10 stake;
 * **middle**: 7-9 Yes legs, 1-2 cuts, the cut price 15,000+ (`--min-cut`), the shape chosen to
   maximise chance x capped payout.
 
-No legs are always the model's most confident GG2+ No picks. The Flexibet price is estimated as
+No legs are the model's most confident No-side picks. The Flexibet price is estimated as
 `c(n) * F / sum_{j<=k} e_j(odds - 1)`, with `c(n)` interpolated from real SportyBet slips
 (`C_POINTS` in `slips.py`; add a point when you have a new real slip). The **Settle results**
 workflow settles every saved `slips/*.json` once its games have results, writes
 `slips/*.results.md` and closes its `Slips:` issue with the outcome.
+
+### BTTS, Draw and Over 2.5 in place of GG2+ No
+
+Most books don't offer GG2+, and same-game combos (Draw + BTTS and so on) are rare, so a
+game on the No side can carry **BTTS Yes, BTTS No, Draw or Over 2.5** instead of GG2+ No.
+This is on by default:
+
+```bash
+python -m mbtgrandaudit slips build --days 2 --md slips/wk.md          # swap on (default)
+python -m mbtgrandaudit slips build --days 2 --floor 0.35 --min-gain 0.08
+python -m mbtgrandaudit slips build --days 2 --no-swap                 # GG2+ No legs only
+```
+
+For each game the builder compares the options by **value**, the model's chance times the
+price (above 1.00 means the price pays more than the model thinks it should):
+
+* GG2+ No stays unless another option beats its value by at least `--min-gain`
+  (default 5%) and the model gives that option at least `--floor` (default 30%);
+* a game with no GG2+ price takes its best-value option, so it can still fill the No side;
+* the slip page lists every No-side leg's **other options** (model chance @ price) beside
+  it, so you can swap by hand, for example when your book doesn't offer the chosen market.
+
+Swapping trades chance for price. GG2+ No is usually about 84% likely at around 1.17, while
+BTTS No is about 43% likely at around 2.2. On the logged prices their value is almost the
+same (about 0.97 and 0.96), so a BTTS No leg roughly halves that leg's chance of winning for
+about twice the odds. The `--min-gain` margin keeps a swap from happening on a tiny edge.
+Enter BTTS, Draw and O/U 2.5 prices the same way as GG2+ prices (codes below); settling
+handles every pick.
 
 Check what's stored with `python -m mbtgrandaudit odds list`.
 

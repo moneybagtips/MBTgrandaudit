@@ -145,6 +145,22 @@ def test_swap_keeps_gg2_no_when_it_is_the_best_value():
     assert set(out["no_pick"]) == {"No"}
 
 
+def test_swap_needs_a_clear_gain_over_gg2_no():
+    df = _swap_pool()
+    df["on"] = np.round(1.04 / df["pn"], 4)                  # GG2+ No value 1.04; BTTS Yes 1.07 is +3%
+    assert set(sl.swap_no_legs(df, floor=0.30)["no_pick"]) == {"No"}
+    assert set(sl.swap_no_legs(df, floor=0.30, min_gain=0.02)["no_pick"]) == {"BTTS Yes"}
+
+
+def test_no_legs_list_the_other_options_on_the_slip_page():
+    out = sl.swap_no_legs(_swap_pool(), floor=0.30)
+    assert out.loc[0, "no_options"].startswith("GG2+ No ")
+    assert "BTTS No 45% @ 1.85" in out.loc[0, "no_options"] and "BTTS Yes" not in out.loc[0, "no_options"]
+    slips = sl.middle(out, n_slips=1, tries=300, min_cut=100.0)
+    md = sl.to_markdown(slips, 10, pd.Timestamp("2026-12-21"), "t")
+    assert "Other options" in md and "GG2+ No " in md
+
+
 def test_swap_lets_unpriced_gg2_games_fill_the_no_side_only():
     df = _swap_pool()
     df.loc[:9, ["oy", "on"]] = np.nan
