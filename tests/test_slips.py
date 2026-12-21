@@ -109,3 +109,52 @@ def test_entered_odds_stay_out_of_the_model_by_default(monkeypatch):
     assert Settings().entered_odds_in_model is False
     monkeypatch.setenv("MBT_ENTERED_ODDS_IN_MODEL", "1")
     assert Settings().entered_odds_in_model is True
+
+
+# ---------------------------------------------------------------- BTTS / Draw swap
+
+def _swap_pool():
+    df = _pool(40)
+    df["p_btts_yes"], df["o_btts_yes"] = 0.55, 1.95          # value 1.07
+    df["p_btts_no"], df["o_btts_no"] = 0.45, 1.85            # value 0.83
+    df["p_draw"], df["o_draw"] = 0.27, 4.50                  # value 1.22, below a 0.30 floor
+    return df
+
+
+def test_swap_picks_best_value_above_the_floor():
+    out = sl.swap_no_legs(_swap_pool(), floor=0.30)
+    # GG2+ No is priced at its fair odds less the margin (value ~0.94): BTTS Yes wins
+    assert set(out["no_pick"]) == {"BTTS Yes"}
+    assert (out["pn"] == 0.55).all() and (out["on"] == 1.95).all()
+    out = sl.swap_no_legs(_swap_pool(), floor=0.25)
+    assert set(out["no_pick"]) == {"Draw"}
+
+
+def test_swap_keeps_gg2_no_when_it_is_the_best_value():
+    df = _swap_pool()
+    df["on"] = 2.0                                           # GG2+ No value >= 1.38
+    out = sl.swap_no_legs(df, floor=0.30)
+    assert set(out["no_pick"]) == {"No"}
+
+
+def test_swap_lets_unpriced_gg2_games_fill_the_no_side_only():
+    df = _swap_pool()
+    df.loc[:9, ["oy", "on"]] = np.nan
+    out = sl.swap_no_legs(df, floor=0.30)
+    assert len(out) == 40
+    slips = sl.middle(out, n_slips=2, tries=300, min_cut=100.0)
+    assert slips
+    unpriced = set(df.loc[:9, "event_id"])
+    for s in slips:
+        assert not any(l.pick == "Yes" and l.event_id in unpriced for l in s.legs)
+        assert all(l.pick in ("Yes", "BTTS Yes") for l in s.legs)
+
+
+@pytest.mark.parametrize("pick,score,res", [
+    ("Draw", (1, 1), "won"), ("Draw", (2, 1), "lost"),
+    ("BTTS Yes", (1, 1), "won"), ("BTTS Yes", (2, 0), "lost"),
+    ("BTTS No", (0, 0), "won"), ("BTTS No", (3, 1), "lost"),
+    ("Yes", (2, 2), "won"), ("No", (2, 2), "lost"), ("No", (1, 1), "won"),
+])
+def test_leg_result_handles_every_pick(pick, score, res):
+    assert sl.leg_result(pick, *score) == res
