@@ -29,6 +29,10 @@ def outcome(key: str, hg, ag):
     hg, ag = np.asarray(hg), np.asarray(ag)
     if key in ("home", "draw", "away"):
         return {"home": hg > ag, "draw": hg == ag, "away": hg < ag}[key]
+    if key.startswith("ah_"):
+        _, side, line = key.split("_", 2)
+        margin = (hg - ag) if side == "home" else (ag - hg)
+        return margin + float(line) > 0
     side, _, rest = key.partition("_")
     if side in ("btts", "gg2"):
         n = 1 if side == "btts" else 2
@@ -36,6 +40,13 @@ def outcome(key: str, hg, ag):
         return yes if rest == "yes" else ~yes
     line = float(rest)
     return (hg + ag > line) if side == "over" else (hg + ag < line)
+
+
+def _ah_level(key: str, hg, ag) -> bool:
+    """True when a whole-goal Asian handicap lands exactly level (a push: stake refunded)."""
+    _, side, line = key.split("_", 2)
+    margin = (hg - ag) if side == "home" else (ag - hg)
+    return margin + float(line) == 0
 
 
 def _odds_dict(row) -> dict:
@@ -279,15 +290,21 @@ def betting(store: Store, preds: pd.DataFrame, f: pd.DataFrame, settings: Settin
             continue
         p = f[key].iloc[i]
         group = market_group(key)
-        if pd.isna(p) or p * o - 1 < s.min_edge.get(group, 0.03):
+        if pd.isna(p):
             continue
-        won = bool(outcome(key, preds["hg"].iloc[i], preds["ag"].iloc[i]))
+        push_p = f[key + "_push"].iloc[i] if key + "_push" in f.columns else 0.0
+        e = p * o + (0.0 if pd.isna(push_p) else push_p) - 1
+        if e < s.min_edge.get(group, 0.03):
+            continue
+        hg, ag = preds["hg"].iloc[i], preds["ag"].iloc[i]
+        won = bool(outcome(key, hg, ag))
+        pushed = key.startswith("ah_") and _ah_level(key, hg, ag)
         c = close.get((ev, key), np.nan)
         bets.append({"event_id": ev, "kickoff": preds["kickoff"].iloc[i], "league": preds["league"].iloc[i],
                      "match": f"{preds['home'].iloc[i]} v {preds['away'].iloc[i]}", "market": group,
-                     "selection": key, "prob": p, "odds": o, "edge": p * o - 1, "closing_odds": c,
+                     "selection": key, "prob": p, "odds": o, "edge": e, "closing_odds": c,
                      "clv": o / c - 1 if pd.notna(c) else np.nan,
-                     "won": won, "profit": (o - 1) if won else -1.0})
+                     "won": won, "profit": (o - 1) if won else (0.0 if pushed else -1.0)})
     return pd.DataFrame(bets)
 
 

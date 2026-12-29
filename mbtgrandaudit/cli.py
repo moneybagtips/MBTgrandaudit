@@ -394,6 +394,15 @@ def _market_key(text: str) -> str:
     t = text.strip().lower().replace(" ", "")
     if t in MARKET_ALIASES:
         return MARKET_ALIASES[t]
+    # Asian handicap: ah1-1.5 (home -1.5), ah2+2.5 (away +2.5), or the key itself (ah_away_+2.5)
+    ah = re.fullmatch(r"ah(?:_?(1|2|home|away)_?)([+-]?\d+(?:\.[05])?)", t)
+    if ah:
+        from .markets import AH_LINES, ah_key
+        side = {"1": "home", "2": "away"}.get(ah.group(1), ah.group(1))
+        line = float(ah.group(2))
+        if line not in AH_LINES:
+            raise ValueError(f"'{text}': Asian handicap lines run from -3 to +3 in half-goal steps")
+        return ah_key(side, line)
     for prefix, side in (("over", "over"), ("under", "under"), ("o", "over"), ("u", "under")):
         rest = t[len(prefix):].lstrip("_")
         if t.startswith(prefix) and rest.replace(".", "", 1).isdigit():
@@ -403,7 +412,7 @@ def _market_key(text: str) -> str:
             return f"{side}_{rest}"
     if t in {"btts_yes", "btts_no", "gg2_yes", "gg2_no"}:
         return t
-    raise ValueError(f"unknown market '{text}' (try 1, X, 2, gg, ng, gg2, ng2, o2.5, u3.5)")
+    raise ValueError(f"unknown market '{text}' (try 1, X, 2, gg, ng, gg2, ng2, o2.5, u3.5, ah1-1.5, ah2+2.5)")
 
 
 def _add_one(store, home, away, market, odds, bookmaker, now) -> str:
@@ -579,10 +588,14 @@ def cmd_slips(a):
             else:
                 print(f"{len(df)} fixtures with a prediction and GG2+ prices on both sides")
             built = []
-            if a.tier in ("aggressive", "both"):
+            if a.tier in ("aggressive", "all", "both"):
                 built += sl.aggressive(df, a.slips, stake=a.stake)
-            if a.tier in ("middle", "both"):
+            if a.tier in ("middle", "all", "both"):
                 built += sl.middle(df, a.slips, stake=a.stake, min_cut=a.min_cut)
+            if a.tier in ("calm", "all"):
+                built += sl.calm(df, a.slips, stake=a.stake)
+            if a.tier in ("value", "all"):
+                built += sl.value(df, a.slips)
             title = a.title or f"GG2+ Flexibet slips, {start:%d %b} to {(end - timedelta(seconds=1)):%d %b}"
             md = sl.to_markdown(built, a.stake, now, title)
             if not built:
@@ -827,7 +840,7 @@ def main(argv=None):
     q = osub.add_parser("add", help='e.g. odds add Arsenal Leeds gg2 7.50 --bookmaker Bet365')
     q.add_argument("home", help="part of the home team name")
     q.add_argument("away", help="part of the away team name")
-    q.add_argument("market", help="1, X, 2, gg, ng, gg2, ng2, o2.5, u3.5 ...")
+    q.add_argument("market", help="1, X, 2, gg, ng, gg2, ng2, o2.5, u3.5, ah1-1.5, ah2+2.5 ...")
     q.add_argument("price", type=float, help="decimal odds")
     q.add_argument("--bookmaker")
     q = osub.add_parser("import", help="CSV with columns home, away, market, odds[, bookmaker]")
@@ -847,11 +860,12 @@ def main(argv=None):
 
     p = sub.add_parser("slips", help="GG/NG 2+ Flexibet accumulator slips: build or settle")
     ssub = p.add_subparsers(dest="action", required=True)
-    q = ssub.add_parser("build", help="build aggressive and/or middle-tier slips from logged fixtures with GG2+ prices")
+    q = ssub.add_parser("build", help="build aggressive, middle-tier and value slips from logged fixtures with GG2+ prices")
     q.add_argument("--start", help="first kick-off date YYYY-MM-DD (default now)")
     q.add_argument("--end", help="last kick-off date YYYY-MM-DD (default start + --days)")
     q.add_argument("--days", type=int, default=3)
-    q.add_argument("--tier", choices=["aggressive", "middle", "both"], default="both")
+    q.add_argument("--tier", choices=["aggressive", "middle", "calm", "value", "all", "both"], default="all",
+                   help="'both' is aggressive and middle; 'all' adds the calm and value tiers")
     q.add_argument("--slips", type=int, default=10, help="slips per tier")
     q.add_argument("--stake", type=float, default=10.0)
     q.add_argument("--min-cut", type=float, default=15000.0, help="middle tier: lowest acceptable cut price")
