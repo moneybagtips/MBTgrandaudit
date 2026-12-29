@@ -72,7 +72,7 @@ class Settings:
     # minimum model edge (prob * odds - 1) before a price counts as value, per market
     # group: niche markets carry bigger margins and far more variance (see README)
     min_edge: dict = field(default_factory=lambda: {
-        "1x2": 0.03, "ou": 0.03, "btts": 0.05, "gg2": 0.10,
+        "1x2": 0.03, "ou": 0.03, "btts": 0.05, "gg2": 0.10, "ah": 0.03,
     })
     # if the model is further than this from the market-implied probability, the
     # "edge" is more likely missing information (injuries, line-ups) than value:
@@ -111,7 +111,8 @@ class Settings:
 
 
 def market_group(market: str) -> str:
-    """'home'/'draw'/'away' -> 1x2, 'over_2.5' -> ou, 'btts_yes' -> btts, 'gg2_no' -> gg2."""
+    """'home'/'draw'/'away' -> 1x2, 'over_2.5' -> ou, 'btts_yes' -> btts, 'gg2_no' -> gg2,
+    'ah_home_-1.5' -> ah."""
     if market in ("home", "draw", "away"):
         return "1x2"
     if market.startswith(("over_", "under_")):
