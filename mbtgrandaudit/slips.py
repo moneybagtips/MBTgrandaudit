@@ -335,8 +335,6 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
            "The cut price is an estimate (it can be a few % off). If SportyBet shows a little less, "
            "swap the weakest No leg for the next one down. A No-side leg lists the game's other "
            "priced options (model chance @ price) beside it, to use instead if you prefer.", ""]
-    for tier, label in (("aggressive", "Aggressive"), ("middle", "Middle tier")):
-           "swap the weakest No leg for the next one down.", ""]
     for tier, label in (("aggressive", "Aggressive"), ("middle", "Middle tier"), ("calm", "Calm"), ("value", "Value")):
         ts = [s for s in slips if s.tier == tier]
         if not ts:
@@ -352,11 +350,6 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
         for s in ts:
             y = sum(l.pick == "Yes" for l in s.legs)
             pay = min(s.est_cut_odds * stake, MAX_PAYOUT)
-            out += [f"### {s.name}: {len(s.legs)} legs ({y} Yes), Flexibet {s.cuts} cut{'s' * (s.cuts != 1)}", "",
-                    f"Full odds {s.full_odds:,.0f}; est. {s.cuts}-cut odds {s.est_cut_odds:,.0f} "
-                    f"(pays about GHS {pay:,.0f}); chance 1 in {1 / s.chance:,.0f}.", "",
-                    "| # | League | Kick-off | Match | Pick | Model | Odds | Other options |",
-                    "|---|---|---|---|---|---|---|---|"]
             if s.cuts:
                 out += [f"### {s.name}: {len(s.legs)} legs ({y} Yes), Flexibet {s.cuts} cut{'s' * (s.cuts != 1)}", "",
                         f"Full odds {s.full_odds:,.0f}; est. {s.cuts}-cut odds {s.est_cut_odds:,.0f} "
@@ -364,8 +357,8 @@ def to_markdown(slips: list[Slip], stake: float, now: datetime, title: str) -> s
             else:
                 out += [f"### {s.name}: {len(s.legs)} legs ({y} Yes), no cuts", "",
                         f"Odds {s.full_odds:,.2f} (pays GHS {pay:,.2f}); model chance {s.chance:.0%}.", ""]
-            out += [
-                    "| # | League | Kick-off | Match | Pick | Model | Odds |", "|---|---|---|---|---|---|---|"]
+            out += ["| # | League | Kick-off | Match | Pick | Model | Odds | Other options |",
+                    "|---|---|---|---|---|---|---|---|"]
             for i, l in enumerate(s.legs, 1):
                 pick = f"**{_label(l.pick)}**" if l.pick == "Yes" else _label(l.pick)
                 out.append(f"| {i} | {l.league} | {l.kickoff[5:16]} | {l.match} | {pick} | {l.prob:.1%} "
