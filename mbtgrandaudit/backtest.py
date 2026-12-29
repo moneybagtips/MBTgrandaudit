@@ -11,7 +11,7 @@ from scipy.optimize import minimize
 from .config import LEAGUES, WEIGHTS_FILE, Settings
 from .data import footballdata as fd
 from .markets import demargin, markets
-from .models import MatchContext, build_models, ensemble, load_weights
+from .models import MatchContext, boost_high_draws, build_models, ensemble, load_weights
 from .features import extract as extract_features
 from .implied import implied_matrix
 from .models.form import team_matches_from_history
@@ -88,7 +88,7 @@ def run(league_key: str, test_seasons: int = 1, settings: Settings | None = None
             mats["market_view"] = implied[0] if implied else None
             if mats.get("dixon_coles") is None:
                 continue
-            mats["ensemble"] = ensemble(mats, weights)
+            mats["ensemble"] = boost_high_draws(ensemble(mats, weights), s.high_draw_boost)
             hg, ag = int(r.hg), int(r.ag)
             if store is not None:
                 _store_backtest(store, version, league_key, r, as_of, ctx, models, mats, weights, s)

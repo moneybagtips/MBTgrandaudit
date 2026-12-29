@@ -65,4 +65,19 @@ def ensemble(matrices: dict[str, np.ndarray], weights: dict[str, float]) -> np.n
     return out / out.sum()
 
 
-__all__ = ["MatchContext", "Model", "build_models", "ensemble", "load_weights"]
+def boost_high_draws(matrix: np.ndarray, factor: float) -> np.ndarray:
+    """Scale the 2-2, 3-3, ... cells by ``factor`` and renormalise.
+
+    The blend of the statistical models and the market view gives high-scoring draws too
+    little weight (Settings.high_draw_boost explains the fit). Every other scoreline keeps
+    its share relative to the rest."""
+    if factor == 1.0:
+        return matrix
+    m = np.array(matrix, dtype=float)
+    n = min(m.shape)
+    idx = np.arange(2, n)
+    m[idx, idx] *= factor
+    return m / m.sum()
+
+
+__all__ = ["MatchContext", "Model", "boost_high_draws", "build_models", "ensemble", "load_weights"]
