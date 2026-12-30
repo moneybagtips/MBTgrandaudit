@@ -21,9 +21,13 @@ A slip's chance of paying is the Poisson-binomial probability of k or fewer losi
 under the model's probabilities.
 
 By default (``swap_no_legs``; ``slips build --no-swap`` turns it off) a No-side game can carry
-BTTS Yes, BTTS No, Draw or Over 2.5 instead of GG2+ No, when that option's value (model chance
-x price) beats GG2+ No's by at least ``min_gain`` (5%) and the model gives it at least ``floor``
-(30%). Games with no GG2+ price take their best option, so books without the GG2+ market can
+BTTS Yes, BTTS No or Over 2.5 instead of GG2+ No, when that option's value (model chance x price)
+beats GG2+ No's by at least ``min_gain`` (5%) and the model gives it at least ``floor`` (30%).
+Draws are chosen differently: on each kick-off day the ``draws`` (3) GG2+ No games with the
+highest model draw chance, if at least ``draw_floor`` (26%), carry Draw instead. On 1,582 settled
+live games with a draw price, draws the model rated 26%+ ended level 30.6% of the time, and the
+day's three strongest 31.7%, while the value test picked draws that landed only 13-22%.
+Games with no GG2+ price take their best option, so books without the GG2+ market can
 still fill the No side. Each No leg lists the other priced options beside it on the slip page.
 """
 from __future__ import annotations
@@ -166,28 +170,47 @@ def _label(pick: str) -> str:
     return f"GG2+ {pick}" if pick in ("Yes", "No") else pick
 
 
-def swap_no_legs(df: pd.DataFrame, floor: float = 0.30, min_gain: float = 0.05) -> pd.DataFrame:
+def swap_no_legs(df: pd.DataFrame, floor: float = 0.30, min_gain: float = 0.05,
+                 draws: int = 3, draw_floor: float = 0.26) -> pd.DataFrame:
     """Choose each game's No-side leg among GG2+ No, BTTS Yes, BTTS No, Draw and Over 2.5.
 
-    GG2+ No stays unless another priced option the model gives at least ``floor`` has a value
-    (model chance x price) at least ``min_gain`` higher; without a GG2+ No price the best-value
-    option is taken. Sets no_pick, no_options (the other priced options, for the slip page)
-    and replaces pn / on with the chosen option's chance and price. Games with no usable
-    option are dropped unless they can still be a Yes leg."""
+    GG2+ No stays unless BTTS Yes, BTTS No or Over 2.5, with a model chance of at least ``floor``,
+    has a value (model chance x price) at least ``min_gain`` higher; without a GG2+ No price the
+    best-value option is taken. Then, on each kick-off day, the ``draws`` games still on GG2+ No
+    with the highest model draw chance (at least ``draw_floor``, and a draw price) switch to Draw.
+    Draws skip the value test: on settled games it picked draws that rarely landed, while the
+    model's draw chance alone ranks them well. Sets no_pick, no_options (the other priced
+    options, for the slip page) and replaces pn / on with the chosen option's chance and price.
+    Games with no usable option are dropped unless they can still be a Yes leg."""
     out = df.copy()
-    picks, ps, os_, others = [], [], [], []
-    for d in out.to_dict("records"):   # not itertuples: it renames columns like p_over_2.5
+    rows = out.to_dict("records")   # not itertuples: it renames columns like p_over_2.5
+    chosen, priced_all = [], []
+    for d in rows:
         gg2 = ("No", d["pn"], d["on"])
         alts = [(label, d.get(f"p_{k}", np.nan), d.get(f"o_{k}", np.nan)) for k, label in ALTERNATIVES]
         priced = [o for o in [gg2] + alts if pd.notna(o[1]) and pd.notna(o[2])]
-        ok = [o for o in alts if o in priced and o[1] >= floor]
+        ok = [o for o in alts if o in priced and o[0] != "Draw" and o[1] >= floor]
+        if gg2 not in priced:   # no GG2+ price: any priced option, the draw included
+            ok += [o for o in alts if o in priced and o[0] == "Draw" and o[1] >= floor]
         best = max(ok, key=lambda o: o[1] * o[2]) if ok else None
         if gg2 in priced and (best is None or best[1] * best[2] < gg2[1] * gg2[2] * (1 + min_gain)):
             best = gg2
-        best = best or ("No", np.nan, np.nan)
-        picks.append(best[0]), ps.append(best[1]), os_.append(best[2])
-        others.append(" · ".join(f"{_label(o[0])} {o[1]:.0%} @ {o[2]:.2f}" for o in priced if o[0] != best[0]))
-    out["no_pick"], out["pn"], out["on"], out["no_options"] = picks, ps, os_, others
+        chosen.append(best or ("No", np.nan, np.nan))
+        priced_all.append(priced)
+    if draws > 0:
+        cand = {}
+        for n, (d, best, priced) in enumerate(zip(rows, chosen, priced_all)):
+            dr = next((o for o in priced if o[0] == "Draw"), None)
+            if best[0] == "No" and pd.notna(best[2]) and dr is not None and dr[1] >= draw_floor:
+                cand.setdefault(str(d.get("kickoff", ""))[:10], []).append((dr[1], n, dr))
+        for day in cand.values():
+            for _, n, dr in sorted(day, key=lambda t: -t[0])[:draws]:
+                chosen[n] = dr
+    out["no_pick"] = [b[0] for b in chosen]
+    out["pn"] = [b[1] for b in chosen]
+    out["on"] = [b[2] for b in chosen]
+    out["no_options"] = [" · ".join(f"{_label(o[0])} {o[1]:.0%} @ {o[2]:.2f}" for o in pr if o[0] != b[0])
+                         for b, pr in zip(chosen, priced_all)]
     return out[out["on"].notna() | out["oy"].notna()].reset_index(drop=True)
 
 
