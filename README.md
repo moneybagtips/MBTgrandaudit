@@ -347,14 +347,25 @@ This is on by default:
 ```bash
 python -m mbtgrandaudit slips build --days 2 --md slips/wk.md          # swap on (default)
 python -m mbtgrandaudit slips build --days 2 --floor 0.35 --min-gain 0.08
+python -m mbtgrandaudit slips build --days 2 --draws 5                 # more draws, high-risk slips
+python -m mbtgrandaudit slips build --days 2 --draws 0                 # no draw swaps
 python -m mbtgrandaudit slips build --days 2 --no-swap                 # GG2+ No legs only
 ```
 
-For each game the builder compares the options by **value**, the model's chance times the
-price (above 1.00 means the price pays more than the model thinks it should):
+For BTTS and Over 2.5 the builder compares the options by **value**, the model's chance times
+the price (above 1.00 means the price pays more than the model thinks it should):
 
-* GG2+ No stays unless another option beats its value by at least `--min-gain`
+* GG2+ No stays unless BTTS Yes, BTTS No or Over 2.5 beats its value by at least `--min-gain`
   (default 5%) and the model gives that option at least `--floor` (default 30%);
+* draws are picked by the model's **draw chance**, not by value: on each kick-off day the
+  `--draws` (default 3) games still on GG2+ No with the highest draw chance switch to the
+  Draw, if that chance is at least `--draw-floor` (default 26%). On 1,582 settled live games
+  with a draw price, draws the model rated 26% or more ended level 30.6% of the time, and
+  the day's three strongest 31.7%. The model almost never rates a draw at 30% (15 games of
+  1,628), so the old 30% floor kept draws out, and the value test picked the draws the model
+  overrated, which landed only 13-22% of the time. A draw leg still lands only about 1 time
+  in 3, so it suits the high-risk, max-payout slips; the builders fill the No side with the
+  most likely picks first, so draws mostly appear on long slips;
 * a game with no GG2+ price takes its best-value option, so it can still fill the No side;
 * the slip page lists every No-side leg's **other options** (model chance @ price) beside
   it, so you can swap by hand, for example when your book doesn't offer the chosen market.

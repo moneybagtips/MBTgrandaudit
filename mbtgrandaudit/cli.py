@@ -581,7 +581,7 @@ def cmd_slips(a):
                 else start + timedelta(days=a.days)
             df = sl.pool(store, start, end, now, alternatives=not a.no_swap)
             if not a.no_swap:
-                df = sl.swap_no_legs(df, a.floor, a.min_gain)
+                df = sl.swap_no_legs(df, a.floor, a.min_gain, a.draws, a.draw_floor)
                 swapped = int((df.get("no_pick", "No") != "No").sum()) if len(df) else 0
                 print(f"{len(df)} fixtures with a prediction and usable prices; on {swapped} the No-side leg"
                       f" is BTTS, Draw or Over 2.5 instead of GG2+ No")
@@ -872,7 +872,12 @@ def main(argv=None):
     q.add_argument("--no-swap", action="store_true",
                    help="GG2+ No legs only: never swap in BTTS Yes, BTTS No, Draw or Over 2.5")
     q.add_argument("--floor", type=float, default=0.30,
-                   help="lowest model chance for a BTTS / Draw / Over 2.5 leg (default 0.30)")
+                   help="lowest model chance for a BTTS / Over 2.5 leg (default 0.30)")
+    q.add_argument("--draws", type=int, default=3,
+                   help="GG2+ No legs per kick-off day to swap for the Draw: the strongest draws by model"
+                        " chance (default 3; 0 turns it off)")
+    q.add_argument("--draw-floor", type=float, default=0.26,
+                   help="lowest model draw chance for a Draw swap (default 0.26)")
     q.add_argument("--min-gain", type=float, default=0.05,
                    help="how much more value an option needs over GG2+ No to replace it (default 0.05 = 5%%)")
     q.add_argument("--title")

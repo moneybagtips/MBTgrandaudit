@@ -117,7 +117,7 @@ def _swap_pool():
     df = _pool(40)
     df["p_btts_yes"], df["o_btts_yes"] = 0.55, 1.95          # value 1.07
     df["p_btts_no"], df["o_btts_no"] = 0.45, 1.85            # value 0.83
-    df["p_draw"], df["o_draw"] = 0.27, 4.50                  # value 1.22, below a 0.30 floor
+    df["p_draw"], df["o_draw"] = 0.27, 4.50                  # value 1.22: draws skip the value test
     df["p_over_2.5"], df["o_over_2.5"] = 0.52, 1.90          # value 0.99
     return df
 
@@ -127,8 +127,8 @@ def test_swap_picks_best_value_above_the_floor():
     # GG2+ No is priced at its fair odds less the margin (value ~0.94): BTTS Yes wins
     assert set(out["no_pick"]) == {"BTTS Yes"}
     assert (out["pn"] == 0.55).all() and (out["on"] == 1.95).all()
-    out = sl.swap_no_legs(_swap_pool(), floor=0.25)
-    assert set(out["no_pick"]) == {"Draw"}
+    out = sl.swap_no_legs(_swap_pool(), floor=0.25)     # the draw's value never decides the swap
+    assert "Draw" not in set(out["no_pick"])
 
 
 def test_swap_can_pick_over_25():
@@ -141,14 +141,14 @@ def test_swap_can_pick_over_25():
 def test_swap_keeps_gg2_no_when_it_is_the_best_value():
     df = _swap_pool()
     df["on"] = 2.0                                           # GG2+ No value >= 1.38
-    out = sl.swap_no_legs(df, floor=0.30)
+    out = sl.swap_no_legs(df, floor=0.30, draws=0)
     assert set(out["no_pick"]) == {"No"}
 
 
 def test_swap_needs_a_clear_gain_over_gg2_no():
     df = _swap_pool()
     df["on"] = np.round(1.04 / df["pn"], 4)                  # GG2+ No value 1.04; BTTS Yes 1.07 is +3%
-    assert set(sl.swap_no_legs(df, floor=0.30)["no_pick"]) == {"No"}
+    assert set(sl.swap_no_legs(df, floor=0.30, draws=0)["no_pick"]) == {"No"}
     assert set(sl.swap_no_legs(df, floor=0.30, min_gain=0.02)["no_pick"]) == {"BTTS Yes"}
 
 
@@ -203,3 +203,33 @@ def test_calm_slips_sit_between_middle_and_value():
     for s in slips:
         assert len(s.legs) == 22 and sum(l.pick == "Yes" for l in s.legs) == 7 and s.cuts == 1
         assert s.est_cut_odds >= 500
+
+
+def _draw_pool():
+    df = _pool(12)
+    df["kickoff"] = ["2026-12-29 19:45"] * 6 + ["2026-12-30 19:45"] * 6
+    df["on"] = 2.0                                           # GG2+ No beats every other option
+    df["p_draw"] = [0.29, 0.27, 0.26, 0.25, 0.28, 0.20, 0.31, 0.30, 0.24, 0.22, 0.21, 0.26]
+    df["o_draw"] = 3.40
+    return df
+
+
+def test_draws_swap_the_strongest_gg2_no_games_each_day():
+    out = sl.swap_no_legs(_draw_pool(), draws=2)
+    drawn = set(out.loc[out["no_pick"] == "Draw", "event_id"])
+    assert drawn == {"e0", "e4", "e6", "e7"}                 # top 2 by draw chance on each day
+    row = out.set_index("event_id").loc["e0"]
+    assert row["pn"] == 0.29 and row["on"] == 3.40 and row["no_options"].startswith("GG2+ No ")
+
+
+def test_draws_need_the_draw_floor_and_can_be_turned_off():
+    out = sl.swap_no_legs(_draw_pool(), draws=5, draw_floor=0.28)
+    assert set(out.loc[out["no_pick"] == "Draw", "event_id"]) == {"e0", "e4", "e6", "e7"}
+    assert set(sl.swap_no_legs(_draw_pool(), draws=0)["no_pick"]) == {"No"}
+
+
+def test_draws_only_replace_gg2_no_legs():
+    df = _draw_pool()
+    df["p_btts_yes"], df["o_btts_yes"] = 0.60, 4.0           # value 2.4: beats GG2+ No everywhere
+    out = sl.swap_no_legs(df, draws=3)
+    assert set(out["no_pick"]) == {"BTTS Yes"}
