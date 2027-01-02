@@ -71,14 +71,14 @@
     "h2h": 0.015
   },
   "MLS": {
-    "dixon_coles": 0.3254,
+    "dixon_coles": 0.066,
     "poisson": 0.03,
-    "bivariate_poisson": 0.036,
+    "bivariate_poisson": 0.2517,
     "negative_binomial": 0.03,
     "xg_poisson": 0.042,
-    "elo": 0.3926,
-    "pi_rating": 0.024,
-    "form": 0.105,
+    "elo": 0.036,
+    "pi_rating": 0.3857,
+    "form": 0.1435,
     "h2h": 0.015
   },
   "DENMARK": {
@@ -93,15 +93,15 @@
     "h2h": 0.0508
   },
   "NORWAY": {
-    "dixon_coles": 0.066,
-    "poisson": 0.2074,
+    "dixon_coles": 0.1244,
+    "poisson": 0.03,
     "bivariate_poisson": 0.036,
     "negative_binomial": 0.03,
     "xg_poisson": 0.042,
-    "elo": 0.3788,
-    "pi_rating": 0.024,
-    "form": 0.021,
-    "h2h": 0.1948
+    "elo": 0.1941,
+    "pi_rating": 0.3023,
+    "form": 0.1324,
+    "h2h": 0.1088
   },
   "JLEAGUE": {
     "dixon_coles": 0.066,
